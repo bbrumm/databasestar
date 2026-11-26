@@ -13,7 +13,8 @@
 -- (for example SYSTEM, or ADMIN on Autonomous Database) and run:
 --
 --   CREATE USER video358 IDENTIFIED BY "ChooseAPassword1" QUOTA UNLIMITED ON users;
---   GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE PROCEDURE, CREATE TRIGGER TO video358;
+--   GRANT CREATE SESSION, CREATE TABLE, CREATE SEQUENCE, CREATE VIEW, CREATE PROCEDURE, CREATE TRIGGER TO video358;
+--   (CREATE SEQUENCE is needed for the identity columns.)
 --
 -- For the invalid objects demo, create a second user called VIDEO358_COPY the same way,
 -- connect as it, and run this script again. Then you can drop the column there
