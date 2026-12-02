@@ -365,7 +365,7 @@ PROMPT  Compare the plans: TABLE ACCESS FULL vs INDEX RANGE SCAN
 PROMPT ############################################################
 
 PROMPT
-PROMPT ---------- Mistake 1: Function on an indexed column ----------
+PROMPT ---------- Mistake 1: Function on an indexed column ==========
 PROMPT >> MISTAKE: UPPER(email) can't use customers_email_ix
 
 EXPLAIN PLAN FOR
@@ -393,7 +393,7 @@ WHERE UPPER(email) = UPPER(:email);
 
 
 PROMPT
-PROMPT ---------- Mistake 2: Implicit data type conversion ----------
+PROMPT ---------- Mistake 2: Implicit data type conversion ==========
 PROMPT >> MISTAKE: look for filter(TO_NUMBER("CUSTOMER_CODE")=100234) in the predicates
 
 EXPLAIN PLAN FOR
@@ -414,7 +414,7 @@ SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, NULL, 'BASIC +ROWS +PREDICATE'));
 
 
 PROMPT
-PROMPT ---------- Mistake 3: NVL on a column in the WHERE clause ----------
+PROMPT ---------- Mistake 3: NVL on a column in the WHERE clause ==========
 PROMPT >> MISTAKE
 
 EXPLAIN PLAN FOR
@@ -464,7 +464,7 @@ SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, NULL, 'BASIC +ROWS +PREDICATE'));
 
 
 PROMPT
-PROMPT ---------- Mistake 4: Leading wildcard in LIKE ----------
+PROMPT ---------- Mistake 4: Leading wildcard in LIKE ==========
 PROMPT >> MISTAKE
 
 EXPLAIN PLAN FOR
@@ -478,7 +478,7 @@ PROMPT >> FIX: indexed virtual column for the domain
 
 ALTER TABLE customers ADD (
     email_domain VARCHAR2(255)
-        GENERATED ALWAYS AS (LOWER(SUBSTR(email, INSTR(email, '@') + 1))) VIRTUAL
+        GENERATED ALWAYS AS (CAST(LOWER(SUBSTR(email, INSTR(email, '@') + 1)) AS VARCHAR2(255))) VIRTUAL
 );
 
 CREATE INDEX customers_email_domain_ix ON customers (email_domain);
@@ -511,13 +511,15 @@ SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, NULL, 'BASIC +ROWS +PREDICATE'));
 
 
 PROMPT
-PROMPT ---------- Mistake 5: Filtering on the second column of a composite index ----------
+PROMPT ---------- Mistake 5: Filtering on the second column of a composite index ==========
 PROMPT >> MISTAKE: orders_cust_date_ix leads with customer_id
+PROMPT >> (one day of orders here; for a whole month the optimizer may still prefer a full scan)
 
 EXPLAIN PLAN FOR
 SELECT order_id, customer_id, total_amount
 FROM orders
-WHERE order_date >= DATE '2026-11-01';
+WHERE order_date >= DATE '2026-11-01'
+AND   order_date <  DATE '2026-11-02';
 
 SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, NULL, 'BASIC +ROWS +PREDICATE'));
 
@@ -528,7 +530,8 @@ CREATE INDEX orders_date_ix ON orders (order_date);
 EXPLAIN PLAN FOR
 SELECT order_id, customer_id, total_amount
 FROM orders
-WHERE order_date >= DATE '2026-11-01';
+WHERE order_date >= DATE '2026-11-01'
+AND   order_date <  DATE '2026-11-02';
 
 SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, NULL, 'BASIC +ROWS +PREDICATE'));
 
@@ -539,7 +542,7 @@ PROMPT  PART 2: QUERY SHAPE MISTAKES
 PROMPT ############################################################
 
 PROMPT
-PROMPT ---------- Mistake 6: SELECT * ----------
+PROMPT ---------- Mistake 6: SELECT * ==========
 PROMPT >> MISTAKE: TABLE ACCESS BY INDEX ROWID for every row, including the CLOB
 
 EXPLAIN PLAN FOR
@@ -565,7 +568,7 @@ SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, NULL, 'BASIC +ROWS +PREDICATE'));
 
 
 PROMPT
-PROMPT ---------- Mistake 7: NOT IN with a subquery ----------
+PROMPT ---------- Mistake 7: NOT IN with a subquery ==========
 PROMPT >> MISTAKE
 
 EXPLAIN PLAN FOR
@@ -599,7 +602,7 @@ WHERE p.product_id NOT IN (SELECT 1 FROM dual UNION ALL SELECT NULL FROM dual);
 
 
 PROMPT
-PROMPT ---------- Mistake 8: Scalar subqueries in the SELECT list ----------
+PROMPT ---------- Mistake 8: Scalar subqueries in the SELECT list ==========
 PROMPT >> MISTAKE
 
 EXPLAIN PLAN FOR
@@ -643,7 +646,7 @@ SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, NULL, 'BASIC +ROWS +PREDICATE'));
 
 
 PROMPT
-PROMPT ---------- Mistake 9: Reading the same table several times ----------
+PROMPT ---------- Mistake 9: Reading the same table several times ==========
 PROMPT >> MISTAKE: three separate reads of orders
 
 EXPLAIN PLAN FOR
@@ -698,7 +701,7 @@ WHERE order_date >= DATE '2026-01-01';
 
 
 PROMPT
-PROMPT ---------- Mistake 10: DISTINCT hiding a bad join ----------
+PROMPT ---------- Mistake 10: DISTINCT hiding a bad join ==========
 PROMPT >> MISTAKE: join, then HASH UNIQUE / SORT UNIQUE to remove duplicates
 
 EXPLAIN PLAN FOR
@@ -730,7 +733,7 @@ SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, NULL, 'BASIC +ROWS +PREDICATE'));
 
 
 PROMPT
-PROMPT ---------- Mistake 11: UNION instead of UNION ALL ----------
+PROMPT ---------- Mistake 11: UNION instead of UNION ALL ==========
 PROMPT >> MISTAKE: look for SORT UNIQUE / HASH UNIQUE
 
 EXPLAIN PLAN FOR
@@ -759,7 +762,7 @@ SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, NULL, 'BASIC +ROWS +PREDICATE'));
 
 
 PROMPT
-PROMPT ---------- Mistake 12: Paginating in the application ----------
+PROMPT ---------- Mistake 12: Paginating in the application ==========
 PROMPT >> MISTAKE (wrong results): ROWNUM is applied before ORDER BY,
 PROMPT >> so these are 20 arbitrary orders, sorted - not the 20 most recent
 
@@ -768,6 +771,21 @@ FROM orders
 WHERE customer_id = :customer_id
 AND ROWNUM <= 20
 ORDER BY order_date DESC;
+
+PROMPT >> Each sample customer only has 10 orders, so the query above returns all of them.
+PROMPT >> This shows the problem clearly: "the 5 most recent orders" using ROWNUM...
+
+SELECT order_id, order_date, total_amount
+FROM orders
+WHERE ROWNUM <= 5
+ORDER BY order_date DESC;
+
+PROMPT >> ...and the correct version
+
+SELECT order_id, order_date, total_amount
+FROM orders
+ORDER BY order_date DESC
+FETCH FIRST 5 ROWS ONLY;
 
 PROMPT >> FIX: OFFSET ... FETCH NEXT. Look for a descending index scan and no SORT.
 
@@ -793,7 +811,7 @@ PROMPT  PART 3: PARSING, STATISTICS AND DESIGN
 PROMPT ############################################################
 
 PROMPT
-PROMPT ---------- Mistake 13: Literals instead of bind variables ----------
+PROMPT ---------- Mistake 13: Literals instead of bind variables ==========
 PROMPT >> Simulates an application running 2,000 lookups each way
 
 DECLARE
@@ -838,7 +856,7 @@ FETCH FIRST 10 ROWS ONLY;
 
 
 PROMPT
-PROMPT ---------- Mistake 14: Stale or missing statistics ----------
+PROMPT ---------- Mistake 14: Stale or missing statistics ==========
 PROMPT >> MISTAKE: order_import's stats were gathered while it was empty
 
 TRUNCATE TABLE order_import;
@@ -888,7 +906,7 @@ SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, NULL, 'BASIC +ROWS +PREDICATE'));
 
 
 PROMPT
-PROMPT ---------- Mistake 15: Unindexed foreign keys ----------
+PROMPT ---------- Mistake 15: Unindexed foreign keys ==========
 PROMPT >> Foreign keys with no index starting with the same column
 
 SELECT c.table_name, c.constraint_name, cc.column_name
@@ -945,7 +963,7 @@ PROMPT  Compare the elapsed times
 PROMPT ############################################################
 
 PROMPT
-PROMPT ---------- Mistake 16: Looping when one SQL statement would do ----------
+PROMPT ---------- Mistake 16: Looping when one SQL statement would do ==========
 
 DECLARE
     l_start PLS_INTEGER;
@@ -984,7 +1002,7 @@ END;
 
 
 PROMPT
-PROMPT ---------- Mistake 17: Fetching rows one at a time ----------
+PROMPT ---------- Mistake 17: Fetching rows one at a time ==========
 
 DECLARE
     CURSOR c_orders IS
@@ -1031,7 +1049,7 @@ END;
 
 
 PROMPT
-PROMPT ---------- Mistake 18: Running DML inside a loop ----------
+PROMPT ---------- Mistake 18: Running DML inside a loop ==========
 
 CREATE TYPE order_id_list AS TABLE OF NUMBER;
 /
@@ -1082,7 +1100,7 @@ END;
 
 
 PROMPT
-PROMPT ---------- Mistake 19: BULK COLLECT without a LIMIT ----------
+PROMPT ---------- Mistake 19: BULK COLLECT without a LIMIT ==========
 PROMPT >> The fix runs first, so the session's peak PGA reading starts clean
 
 DECLARE
@@ -1149,7 +1167,7 @@ WHERE n.name = 'session pga memory max';
 
 
 PROMPT
-PROMPT ---------- Mistake 20: Calling PL/SQL functions from SQL ----------
+PROMPT ---------- Mistake 20: Calling PL/SQL functions from SQL ==========
 
 CREATE OR REPLACE FUNCTION get_customer_tier (p_value IN NUMBER)
 RETURN VARCHAR2
@@ -1223,7 +1241,7 @@ PROMPT  PART 5: TRANSACTIONS, ERRORS AND CHECKS
 PROMPT ############################################################
 
 PROMPT
-PROMPT ---------- Mistake 21: Committing inside a loop ----------
+PROMPT ---------- Mistake 21: Committing inside a loop ==========
 PROMPT >> Saving the current statuses so each version starts from the same data
 
 CREATE TABLE orders_status_backup AS
@@ -1294,7 +1312,7 @@ END;
 
 
 PROMPT
-PROMPT ---------- Mistake 22: COUNT(*) to check whether a row exists ----------
+PROMPT ---------- Mistake 22: COUNT(*) to check whether a row exists ==========
 PROMPT >> MISTAKE: counts every matching row
 
 EXPLAIN PLAN FOR
@@ -1366,7 +1384,7 @@ END;
 
 
 PROMPT
-PROMPT ---------- Mistake 23: Handling errors row by row ----------
+PROMPT ---------- Mistake 23: Handling errors row by row ==========
 PROMPT >> order_import holds the feed from Mistake 14. Some rows have a customer that doesn't exist.
 
 DECLARE
@@ -1441,7 +1459,7 @@ PROMPT  PART 6: DYNAMIC SQL AND CODE DESIGN
 PROMPT ############################################################
 
 PROMPT
-PROMPT ---------- Mistake 24: Concatenating values into dynamic SQL ----------
+PROMPT ---------- Mistake 24: Concatenating values into dynamic SQL ==========
 
 -- MISTAKE version (renamed so both can exist side by side)
 CREATE OR REPLACE PROCEDURE get_orders_by_status_concat (
@@ -1509,7 +1527,7 @@ END;
 
 
 PROMPT
-PROMPT ---------- Mistake 25: Dynamic SQL when static SQL would work ----------
+PROMPT ---------- Mistake 25: Dynamic SQL when static SQL would work ==========
 
 -- MISTAKE version (renamed so both can exist side by side)
 CREATE OR REPLACE PROCEDURE set_order_status_dynamic (
@@ -1593,7 +1611,7 @@ END;
 
 
 PROMPT
-PROMPT ---------- Mistake 26: Running the same lookup query inside a loop ----------
+PROMPT ---------- Mistake 26: Running the same lookup query inside a loop ==========
 PROMPT >> Limited to the first 200,000 order lines to keep the run short
 
 DECLARE
@@ -1652,7 +1670,7 @@ END;
 
 
 PROMPT
-PROMPT ---------- Mistake 27: NUMBER for counters and arithmetic ----------
+PROMPT ---------- Mistake 27: NUMBER for counters and arithmetic ==========
 
 DECLARE
     l_processed NUMBER := 0;
